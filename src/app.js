@@ -516,6 +516,32 @@ let machines = {
   p1s: { label: 'Bambu Lab P1S', bed: [256, 256], output: 'gcode.3mf' },
 };
 let lanPrinters = []; // imprimantes réseau enregistrées dans l'agent (sans leur code d'accès)
+let agentStore = null; // nom du point de vente réglé sur ce PC (null : agent trop ancien pour le connaître)
+const STATS_MIN = '1.4.0';
+function showStore() {
+  const b = $('#store');
+  const known = agentStore !== null && agentOk && !newer(STATS_MIN, agentVersion);
+  b.hidden = !known;
+  if (!known) return;
+  b.textContent = agentStore ? `⌂ ${agentStore}` : '⌂ Nommer ce point de vente';
+  b.classList.toggle('missing', !agentStore);
+}
+// nom du point de vente, demandé une fois par PC (repris dans les statistiques d'impression)
+async function askStore() {
+  const name = prompt('Nom de ce point de vente (pour les statistiques d’impression) :', agentStore || '');
+  if (name === null) return false;
+  try {
+    const r = await fetch(`${AGENT}/store`, { method: 'POST', body: JSON.stringify({ name: name.trim() }), headers: { 'Content-Type': 'application/json' } });
+    agentStore = (await r.json()).store ?? name.trim();
+  } catch { /* agent absent */ }
+  showStore();
+  return true;
+}
+// informations jointes à chaque découpe pour les statistiques
+const statsQuery = () => {
+  const q = new URLSearchParams({ parts: $('#parts').value, ref: fileName || '', job: oma?.job ?? '', size: result?.params.templeSize ?? '' });
+  return `&${q}`;
+};
 const LAN_MIN = '1.3.0'; // version de l'agent qui sait imprimer en réseau
 const isLan = v => v.startsWith('lan:');
 // machine choisie : une imprimante réseau imprime avec les réglages de la P1S
@@ -555,6 +581,8 @@ async function checkAgent() {
   } catch { /* agent absent */ }
   agentOk = !!(st && st.agent === 'atelier-monture' && st.orca);
   agentVersion = agentOk ? st.version : null;
+  agentStore = agentOk ? st.store ?? null : null;
+  showStore();
   if (st?.machines && Object.keys(st.machines).length) machines = st.machines;
   if (agentOk && !newer(LAN_MIN, st.version)) {
     try { lanPrinters = (await (await fetch(`${AGENT}/printers`, { cache: 'no-store' })).json()).saved || []; } catch { /* ancien agent */ }
@@ -612,7 +640,8 @@ async function printFile() {
   btn.querySelector('span').textContent = 'Découpe en cours…';
   try {
     const q = $('#quality').value;
-    const r = await fetch(`${AGENT}/slice?machine=${id}&quality=${q}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+    if (agentStore === '') await askStore(); // première impression sur ce PC : on demande le nom du magasin
+    const r = await fetch(`${AGENT}/slice?machine=${id}&quality=${q}${statsQuery()}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
     const ext = m.output === 'gcode.3mf' ? '.gcode.3mf' : '.gcode';
     download(await r.blob(), `${fileName || 'monture'}_${partsSuffix()}_${id}_${q}${ext}`);
@@ -635,7 +664,8 @@ async function printLan(serial, blob) {
   btn.querySelector('span').textContent = 'Envoi à l’imprimante…';
   try {
     const ams = store.get('atelier.ams') === '1' ? '&ams=1' : '';
-    const r = await fetch(`${AGENT}/print?printer=${serial}&quality=${$('#quality').value}${ams}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+    if (agentStore === '') await askStore();
+    const r = await fetch(`${AGENT}/print?printer=${serial}&quality=${$('#quality').value}${ams}${statsQuery()}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
     $('#status').textContent = `Impression lancée sur ${p?.name ?? 'l’imprimante'}`;
     follow(serial, p?.name);
@@ -713,6 +743,7 @@ $('#printer-add').addEventListener('submit', async e => {
 $('#use-ams').addEventListener('change', e => store.set('atelier.ams', e.target.checked ? '1' : '0'));
 
 // ---------- plateau ----------
+$('#store').addEventListener('click', askStore);
 $('#plate-btn').addEventListener('click', () => {
   if (!result) return;
   const m = machines[machineOf($('#machine').value)] ?? machines.p1s;

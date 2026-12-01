@@ -24,10 +24,12 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import urllib.request
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 PORT = 47913
 # ATELIER_APP_DIR : dossier de travail de remplacement, pour les essais sans toucher à l'installation
 APP_DIR = os.environ.get('ATELIER_APP_DIR') or os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'AtelierMonture')
@@ -125,6 +127,8 @@ def update_profiles():
 def profile_updater():
     while True:
         update_profiles()
+        STATS_URL[0] = None  # adresse du Google Sheet relue sur le site
+        flush_stats()  # lignes de statistiques restées en attente
         time.sleep(PROFILE_REFRESH)
 
 
@@ -199,6 +203,86 @@ def slice_3mf(machine_id, data, quality='fine'):
             return os.path.basename(found[0]), fh.read()
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- statistiques (compteur par point de vente)
+# Chaque fichier d'impression créé et chaque impression lancée ajoute une ligne dans le Google Sheet de
+# l'atelier (script Google publié en « application web », adresse dans agent/stats.json sur le site).
+# Les lignes attendent sur le PC (stats-attente.jsonl) tant que l'envoi échoue (hors ligne…).
+
+STATS_URL = [None]
+STATS_LOCK = threading.Lock()
+
+
+def stats_url():
+    """Adresse du script Google, relue sur le site avec les réglages (rien = statistiques désactivées)."""
+    if STATS_URL[0] is None:
+        try:
+            with urllib.request.urlopen(site() + '/agent/stats.json', timeout=15) as r:
+                STATS_URL[0] = json.loads(r.read()).get('url') or ''
+        except Exception:
+            return ''  # on réessaiera au prochain envoi
+    return STATS_URL[0]
+
+
+def gcode_info(name, out):
+    """Durée estimée (min) et PLA (g) lus dans le fichier produit par OrcaSlicer."""
+    try:
+        if name.lower().endswith('.3mf'):
+            with zipfile.ZipFile(io.BytesIO(out)) as z:
+                g = z.read(next(n for n in z.namelist() if n.endswith('.gcode'))).decode('utf8', 'replace')
+        else:
+            g = out.decode('utf8', 'replace')
+    except Exception:
+        return None, None
+    minutes = None
+    m = re.search(r'estimated printing time[^=\n]*=\s*([^\n]+)', g) or re.search(r'total estimated time:\s*([^;\n]+)', g)
+    if m:
+        t = {u: int(v) for v, u in re.findall(r'(\d+)\s*([dhms])', m.group(1))}
+        minutes = round(t.get('d', 0) * 1440 + t.get('h', 0) * 60 + t.get('m', 0) + t.get('s', 0) / 60)
+    w = re.search(r'total filament weight \[g\]\s*[:=]\s*([\d.]+)', g) or re.search(r'filament used \[g\]\s*=\s*([\d.]+)', g)
+    return minutes, (round(float(w.group(1)), 1) if w else None)
+
+
+def record(mode, machine, quality, name, out, meta=None, printer=''):
+    meta = meta or {}
+    minutes, grams = gcode_info(name, out)
+    row = {'date': time.strftime('%Y-%m-%dT%H:%M:%S'), 'store': config().get('store') or '(sans nom)',
+           'pc': socket.gethostname(), 'mode': mode, 'printer': printer, 'machine': machine, 'quality': quality,
+           'parts': meta.get('parts', ''), 'ref': meta.get('ref', '')[:60], 'job': meta.get('job', '')[:20],
+           'size': meta.get('size', '')[:8], 'minutes': minutes, 'grams': grams, 'agent': VERSION}
+    with STATS_LOCK:
+        with open(os.path.join(APP_DIR, 'stats-attente.jsonl'), 'a', encoding='utf8') as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + '\n')
+    threading.Thread(target=flush_stats, daemon=True).start()
+
+
+def flush_stats():
+    """Envoie les lignes en attente au Google Sheet ; garde celles qui n'ont pas pu partir."""
+    url = stats_url()
+    if not url:
+        return
+    path = os.path.join(APP_DIR, 'stats-attente.jsonl')
+    with STATS_LOCK:
+        try:
+            with open(path, encoding='utf8') as fh:
+                rows = [l for l in fh.read().splitlines() if l.strip()]
+        except OSError:
+            return
+        left = []
+        for i, line in enumerate(rows):
+            try:
+                req = urllib.request.Request(url, data=line.encode('utf8'), headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    if r.status != 200:
+                        raise OSError(f'statut {r.status}')
+            except Exception as e:
+                log(f'statistiques en attente ({e})')
+                left = rows[i:]
+                break
+        with open(path + '.tmp', 'w', encoding='utf8') as fh:
+            fh.write(''.join(l + '\n' for l in left))
+        os.replace(path + '.tmp', path)
 
 
 # ---------------------------------------------------------------- imprimantes Bambu en réseau local
@@ -486,10 +570,10 @@ def reach(printer):
     raise PrinterError('Imprimante introuvable sur le réseau : allumée et sur le même réseau que ce PC ?')
 
 
-def print_on(serial, data, quality, use_ams=False):
+def print_on(serial, data, quality, use_ams=False, meta=None):
     """Découpe pour la P1S, envoie le fichier à l'imprimante et lance l'impression."""
     printer = reach(printer_by_serial(serial))
-    _, out = slice_3mf('p1s', data, quality)
+    fname, out = slice_3mf('p1s', data, quality)
     name = f'monture_{time.strftime("%Y%m%d_%H%M%S")}.gcode.3mf'
     upload(printer, name, out)
     mqtt_session(printer, publish={'print': {
@@ -499,6 +583,10 @@ def print_on(serial, data, quality, use_ams=False):
         'bed_levelling': True, 'flow_cali': False, 'vibration_cali': False, 'layer_inspect': False,
         'use_ams': bool(use_ams), 'ams_mapping': [0] if use_ams else []}})
     log(f'impression lancée sur {serial} ({printer["ip"]}) : {name}')
+    try:
+        record('impression directe', 'p1s', quality, fname, out, meta, printer.get('name', serial))
+    except Exception:
+        log('statistiques : ' + traceback.format_exc())
     return name
 
 
@@ -564,7 +652,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(502, {'error': str(e)})
         if self.path.startswith('/status'):
             return self.reply(200, {'agent': 'atelier-monture', 'version': VERSION, 'orca': bool(find_orca()),
-                                    'machines': machines()})
+                                    'machines': machines(), 'store': config().get('store', ''), 'pc': socket.gethostname()})
         self.reply(404, {'error': 'Inconnu'})
 
     def do_POST(self):
@@ -576,6 +664,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith('/printers/'):
             return self.printers_post()
+        if self.path.startswith('/store'):
+            # nom du point de vente (une fois par PC), repris dans les statistiques
+            name = str(self.body_json().get('name', '')).strip()[:60]
+            conf = config()
+            conf['store'] = name
+            save_config(conf)
+            log(f'point de vente : {name}')
+            return self.reply(200, {'ok': True, 'store': name})
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+        meta = {k: q.get(k, '') for k in ('parts', 'ref', 'job', 'size')}
         m = re.match(r'^/print\?printer=([A-Za-z0-9]+)(?:&quality=([a-z]+))?(&ams=1)?', self.path)
         if m:
             length = int(self.headers.get('Content-Length') or 0)
@@ -583,7 +681,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(400, {'error': 'Fichier absent ou trop gros'})
             data = self.rfile.read(length)
             try:
-                name = print_on(m.group(1), data, m.group(2) or 'rapide', bool(m.group(3)))
+                name = print_on(m.group(1), data, m.group(2) or 'rapide', bool(m.group(3)), meta)
             except PrinterError as e:
                 return self.reply(502, {'error': str(e)})
             except Exception as e:
@@ -612,6 +710,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:  # le site affiche le message à l'opticien
             log('erreur : ' + traceback.format_exc())
             return self.reply(500, {'error': str(e)})
+        try:
+            record('fichier', m.group(1), m.group(2) or 'fine', name, out, meta)
+        except Exception:
+            log('statistiques : ' + traceback.format_exc())
         self.reply(200, out, 'application/octet-stream',
                    {'X-Filename': name, 'Content-Disposition': f'attachment; filename="{name}"'})
 
