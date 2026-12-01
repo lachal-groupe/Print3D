@@ -35,7 +35,7 @@ const PARTS = {
 };
 // Couleurs de la gamme Bambu Lab PLA Basic (dix teintes variées, nom commercial entre parenthèses)
 const MATIERES = [
-  ['Blanc (Jade White)', '#ffffff'], ['Noir (Black)', '#000000'], ['Gris (Gray)', '#8e9089'], ['Marron (Cocoa Brown)', '#6f5034'],
+  ['Bleu (Cyan)', '#0086d6'], ['Blanc (Jade White)', '#ffffff'], ['Noir (Black)', '#000000'], ['Gris (Gray)', '#8e9089'], ['Marron (Cocoa Brown)', '#6f5034'],
   ['Rouge (Red)', '#c12e1f'], ['Rose (Pink)', '#f55a74'], ['Jaune (Sunflower Yellow)', '#fec600'], ['Vert (Bambu Green)', '#00ae42'],
   ['Bleu (Cobalt Blue)', '#0056b8'], ['Violet (Purple)', '#5e43b7'],
 ];
@@ -136,7 +136,13 @@ const GROUPS = [
 const $ = s => document.querySelector(s);
 const params = { ...DEFAULTS };
 let oma = null, fileName = '', result = null, wasm = null, refit = true;
-let showParts = false, matiere = MATIERES[0][1];
+// couleur de la face et des branches (Cyan par défaut : la monture se voit tout de suite), gardées par le navigateur
+const matStore = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* indisponible */ } } };
+const knownHex = h => (MATIERES.some(([, x]) => x === h) ? h : null);
+let showParts = false;
+let matiere = { face: knownHex(matStore.get('atelier.couleur.face')) ?? MATIERES[0][1],
+  temples: knownHex(matStore.get('atelier.couleur.branches')) ?? MATIERES[0][1] };
+let matTarget = 'both'; // pastilles appliquées à : 'both' (les deux), 'face' ou 'temples'
 let photoEdit = null; // dernière session de dessin sur photo (photo, calage, points), pour la reprendre
 
 // ---------- scène 3D ----------
@@ -165,7 +171,8 @@ scene.add(rim);
 const group = new THREE.Group();
 scene.add(group);
 const mat = color => new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.05 });
-const frameMat = mat(matiere);
+const frameMat = mat(matiere.face);
+const templeMat = mat(matiere.temples);
 const partMats = Object.fromEntries(Object.entries(PARTS).map(([k, v]) => [k, mat(v.color)]));
 const metalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.9 });
 const lensMat = new THREE.MeshPhysicalMaterial({ color: 0xbfe3ff, transparent: true, opacity: 0.22, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false });
@@ -217,9 +224,10 @@ const partMaterialArray = () => Object.keys(PARTS).map(k => partMats[k]);
 function applyMaterials() {
   for (const o of group.children) {
     if (o.userData.kind === 'face') o.material = showParts ? partMaterialArray() : frameMat;
-    if (o.userData.kind === 'temple') o.material = showParts ? partMats.temples : frameMat;
+    if (o.userData.kind === 'temple') o.material = showParts ? partMats.temples : templeMat;
   }
-  frameMat.color.set(matiere);
+  frameMat.color.set(matiere.face);
+  templeMat.color.set(matiere.temples);
   $('#legend').hidden = !showParts;
   $('#parts-toggle').classList.toggle('on', showParts);
 }
@@ -238,7 +246,7 @@ function showResult(res) {
   group.add(faceMesh);
   const P = res.params;
   for (const h of res.hinges) {
-    const mesh = new THREE.Mesh(geometryFrom(h.key === 'R' ? res.templeRArr : res.templeLArr), frameMat);
+    const mesh = new THREE.Mesh(geometryFrom(h.key === 'R' ? res.templeRArr : res.templeLArr), templeMat);
     mesh.userData.kind = 'temple';
     mesh.applyMatrix4(templeMatrix(h, P.templeThickness, P.hingeGap));
     group.add(mesh);
@@ -822,18 +830,44 @@ $('#parts-toggle').addEventListener('click', () => { showParts = !showParts; app
 
 // légende des pièces et palette de matière
 $('#legend').innerHTML = Object.values(PARTS).map(p => `<div><i style="--c:${p.color}"></i>${p.label}</div>`).join('');
+// choix de la pièce à colorer : les deux, la face seule ou les branches seules
+const target = document.createElement('div');
+target.className = 'seg mat-target';
+target.innerHTML = '<button type="button" data-t="both" class="on">Les deux</button><button type="button" data-t="face">Face</button><button type="button" data-t="temples">Branches</button>';
+$('#colors').appendChild(target);
+const swatches = [];
+function markSwatches() {
+  // pastille entourée : couleur de la pièce choisie (face si « les deux » et couleurs différentes)
+  const cur = matTarget === 'temples' ? matiere.temples : matiere.face;
+  for (const b of swatches) {
+    b.classList.toggle('on', b.dataset.hex === cur);
+    b.classList.toggle('alt', matTarget === 'both' && matiere.temples !== matiere.face && b.dataset.hex === matiere.temples);
+  }
+}
+target.addEventListener('click', e => {
+  const t = e.target.closest('[data-t]')?.dataset.t;
+  if (!t) return;
+  matTarget = t;
+  target.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x.dataset.t === t));
+  markSwatches();
+});
 for (const [name, hex] of MATIERES) {
   const b = document.createElement('button');
   b.title = name;
+  b.dataset.hex = hex;
   b.style.setProperty('--sw', hex);
-  b.classList.toggle('on', hex === matiere);
   b.addEventListener('click', () => {
-    matiere = hex;
-    $('#colors').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (matTarget !== 'temples') matiere.face = hex;
+    if (matTarget !== 'face') matiere.temples = hex;
+    matStore.set('atelier.couleur.face', matiere.face);
+    matStore.set('atelier.couleur.branches', matiere.temples);
+    markSwatches();
     applyMaterials();
   });
+  swatches.push(b);
   $('#colors').appendChild(b);
 }
+markSwatches();
 
 // Cadre toute la monture selon une direction de vue.
 const VIEWS = { 'v-front': [0, 0, 1], 'v-side': [-1, 0.05, 0], 'v-top': [0, 1, 0.35], 'v-3q': [-0.45, 0.3, 0.85] };
