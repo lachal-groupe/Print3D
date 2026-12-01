@@ -33,9 +33,11 @@ const PARTS = {
   temples: { label: 'Branches', color: '#60a5fa' },
   metal: { label: 'Charnières métal', color: '#cbd5e1' },
 };
+// Couleurs de la gamme Bambu Lab PLA Basic (dix teintes variées, nom commercial entre parenthèses)
 const MATIERES = [
-  ['Blanc', '#eef1f4'], ['Bleu marine', '#1f3b5c'], ['Noir', '#17191e'], ['Vert sapin', '#1f4d3d'], ['Écaille', '#5a3a22'],
-  ['Bordeaux', '#6b1d2a'], ['Gris', '#8a929e'], ['Cristal', '#cfd9e0'],
+  ['Blanc (Jade White)', '#ffffff'], ['Noir (Black)', '#000000'], ['Gris (Gray)', '#8e9089'], ['Marron (Cocoa Brown)', '#6f5034'],
+  ['Rouge (Red)', '#c12e1f'], ['Rose (Pink)', '#f55a74'], ['Jaune (Sunflower Yellow)', '#fec600'], ['Vert (Bambu Green)', '#00ae42'],
+  ['Bleu (Cobalt Blue)', '#0056b8'], ['Violet (Purple)', '#5e43b7'],
 ];
 
 // ---------- réglages affichés ----------
