@@ -528,13 +528,17 @@ function showStore() {
   b.textContent = agentStore ? `⌂ ${agentStore}` : '⌂ Nommer ce point de vente';
   b.classList.toggle('missing', !agentStore);
 }
-// nom du point de vente, demandé une fois par PC (repris dans les statistiques d'impression)
+// nom du magasin, demandé à la première connexion de ce PC, en majuscules, puis gardé par l'agent
+// (repris dans les statistiques d'impression)
+let storeAsked = false;
 async function askStore() {
-  const name = prompt('Nom de ce point de vente (pour les statistiques d’impression) :', agentStore || '');
-  if (name === null) return false;
+  storeAsked = true;
+  const name = prompt('Bienvenue ! Nom de votre magasin (il sera enregistré sur ce PC) :', agentStore || '');
+  if (name === null || !name.trim()) return false;
+  const upper = name.trim().toUpperCase();
   try {
-    const r = await fetch(`${AGENT}/store`, { method: 'POST', body: JSON.stringify({ name: name.trim() }), headers: { 'Content-Type': 'application/json' } });
-    agentStore = (await r.json()).store ?? name.trim();
+    const r = await fetch(`${AGENT}/store`, { method: 'POST', body: JSON.stringify({ name: upper }), headers: { 'Content-Type': 'application/json' } });
+    agentStore = (await r.json()).store ?? upper;
   } catch { /* agent absent */ }
   showStore();
   return true;
@@ -585,6 +589,8 @@ async function checkAgent() {
   agentVersion = agentOk ? st.version : null;
   agentStore = agentOk ? st.store ?? null : null;
   showStore();
+  // première connexion de ce PC : le magasin donne son nom
+  if (agentStore === '' && !storeAsked && !newer(STATS_MIN, agentVersion)) setTimeout(askStore, 400);
   if (st?.machines && Object.keys(st.machines).length) machines = st.machines;
   if (agentOk && !newer(LAN_MIN, st.version)) {
     try { lanPrinters = (await (await fetch(`${AGENT}/printers`, { cache: 'no-store' })).json()).saved || []; } catch { /* ancien agent */ }
@@ -642,7 +648,7 @@ async function printFile() {
   btn.querySelector('span').textContent = 'Découpe en cours…';
   try {
     const q = $('#quality').value;
-    if (agentStore === '') await askStore(); // première impression sur ce PC : on demande le nom du magasin
+    if (agentStore === '' && !storeAsked) await askStore(); // nom du magasin pas encore donné sur ce PC
     const r = await fetch(`${AGENT}/slice?machine=${id}&quality=${q}${statsQuery()}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
     const ext = m.output === 'gcode.3mf' ? '.gcode.3mf' : '.gcode';
@@ -666,7 +672,7 @@ async function printLan(serial, blob) {
   btn.querySelector('span').textContent = 'Envoi à l’imprimante…';
   try {
     const ams = store.get('atelier.ams') === '1' ? '&ams=1' : '';
-    if (agentStore === '') await askStore();
+    if (agentStore === '' && !storeAsked) await askStore();
     const r = await fetch(`${AGENT}/print?printer=${serial}&quality=${$('#quality').value}${ams}${statsQuery()}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
     $('#status').textContent = `Impression lancée sur ${p?.name ?? 'l’imprimante'}`;

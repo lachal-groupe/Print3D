@@ -23,5 +23,5 @@ except OSError:
     input('Appuyez sur Entrée pour fermer…')
     sys.exit(1)
 with httpd:
-    print(f'Atelier monture 3D : http://localhost:{PORT}/  (fermez cette fenêtre pour arrêter)')
+    print(f'L4C84L 3DPrint : http://localhost:{PORT}/  (fermez cette fenêtre pour arrêter)')
     httpd.serve_forever()

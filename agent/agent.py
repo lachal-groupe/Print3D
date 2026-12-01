@@ -1,4 +1,4 @@
-"""Agent d'impression de l'Atelier monture 3D.
+"""Agent d'impression de L4C84L 3DPrint.
 
 Service invisible qui tourne sur le PC du magasin (lancé par pythonw.exe au démarrage de Windows) et
 n'écoute que ce PC (127.0.0.1). Le site de l'atelier lui envoie la monture (.3mf), la machine et la
@@ -29,7 +29,7 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = '1.4.0'
+VERSION = '1.4.1'
 PORT = 47913
 # ATELIER_APP_DIR : dossier de travail de remplacement, pour les essais sans toucher à l'installation
 APP_DIR = os.environ.get('ATELIER_APP_DIR') or os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'AtelierMonture')
@@ -666,7 +666,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.printers_post()
         if self.path.startswith('/store'):
             # nom du point de vente (une fois par PC), repris dans les statistiques
-            name = str(self.body_json().get('name', '')).strip()[:60]
+            name = str(self.body_json().get('name', '')).strip().upper()[:60]  # nom du magasin en majuscules
             conf = config()
             conf['store'] = name
             save_config(conf)

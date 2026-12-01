@@ -1,16 +1,16 @@
 @echo off
 rem ============================================================================
-rem  Installation de l'agent d'impression de l'Atelier monture 3D
+rem  Installation de l'agent d'impression de L4C84L 3DPrint
 rem  - Python officiel (version embarquee, python.org) pour faire tourner l'agent
 rem  - OrcaSlicer (version portable, jamais affichee) pour creer les fichiers d'impression
 rem  - l'agent et ses profils, puis demarrage automatique avec Windows
 rem  Tout est installe pour l'utilisateur courant dans %LOCALAPPDATA%\AtelierMonture :
 rem  pas de droits administrateur, rien dans Program Files.
 rem ============================================================================
-title Atelier monture 3D - installation de l'agent d'impression
+title L4C84L 3DPrint - installation de l'agent d'impression
 chcp 65001 >nul
 echo.
-echo   Atelier monture 3D - agent d'impression
+echo   L4C84L 3DPrint - agent d'impression
 echo   ---------------------------------------
 echo   Installation en cours, cela prend 1 a 3 minutes selon la connexion.
 echo   Ne fermez pas cette fenetre : les barres de progression montrent l'avancement.

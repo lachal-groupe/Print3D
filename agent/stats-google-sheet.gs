@@ -1,4 +1,4 @@
-// Statistiques de l'Atelier monture 3D : script à coller dans le Google Sheet (Extensions → Apps Script).
+// Statistiques de L4C84L 3DPrint : script à coller dans le Google Sheet (Extensions → Apps Script).
 // Chaque agent d'impression envoie une ligne par fichier créé ou impression lancée ; le script l'ajoute
 // à l'onglet « Impressions ». L'onglet « Synthèse » compte par point de vente et par mois.
 //
